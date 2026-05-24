@@ -1,0 +1,54 @@
+# Career Dude Scraper — Source Configuration
+# Each source can be enabled/disabled independently.
+# Add new sources by implementing a scraper in scrapers/ and listing it here.
+
+service:
+  host: "0.0.0.0"
+  port: 8000
+  api_key: ""           # Set via SCRAPER_API_KEY env var. Empty = no auth (dev only).
+  request_timeout: 15   # seconds per HTTP request
+  max_jobs_per_source: 30
+
+sources:
+  remoteok:
+    enabled: true
+    type: api             # Uses public JSON API — no scraping needed
+    base_url: "https://remoteok.com/api"
+    tags: ["remote", "dev", "engineering"]
+    rate_limit_secs: 5
+
+  weworkremotely:
+    enabled: true
+    type: rss
+    feeds:
+      - "https://weworkremotely.com/categories/remote-programming-jobs.rss"
+      - "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss"
+      - "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss"
+    rate_limit_secs: 3
+
+  arbeitnow:
+    enabled: true
+    type: api
+    base_url: "https://www.arbeitnow.com/api/job-board-api"
+    rate_limit_secs: 2
+
+  hn_hiring:
+    enabled: true
+    type: hn              # Parses HN "Who is Hiring?" monthly thread
+    algolia_url: "https://hn.algolia.com/api/v1/search"
+    rate_limit_secs: 1
+
+  themuse:
+    enabled: true
+    type: api
+    base_url: "https://www.themuse.com/api/public/jobs"
+    rate_limit_secs: 2
+
+  # Scrapling-powered scrapers (use headless browser, slower)
+  remotive:
+    enabled: true
+    type: scrapling
+    url: "https://remotive.com/remote-jobs"
+    rate_limit_secs: 5
+
+  # Add more sources here following the same pattern
