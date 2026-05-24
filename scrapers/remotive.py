@@ -58,7 +58,6 @@ class RemotiveScraper(BaseScraper):
 
             url = self.config.get("url", "https://remotive.com/remote-jobs")
             if query:
-                slug = query.lower().replace(" ", "-")
                 url = f"https://remotive.com/remote-jobs/software-dev?search={query}"
 
             fetcher = PlayWrightFetcher(auto_match=True)

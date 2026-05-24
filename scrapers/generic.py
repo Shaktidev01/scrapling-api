@@ -96,6 +96,10 @@ class JobExtractor(BaseScraper):
     """Extract job description text from a single URL (replaces headless_chrome)."""
     SOURCE_NAME = "Extractor"
 
+    # Satisfy BaseScraper ABC — JobExtractor is not used as a scraper source.
+    async def scrape(self, query: str, location: str = "", max_results: int = 20) -> list:
+        return []
+
     async def extract(self, url: str) -> dict:
         """
         Returns {"title": str, "company": str, "description": str, "success": bool}

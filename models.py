@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from typing import Optional
-from pydantic import BaseModel, HttpUrl, field_validator
+from pydantic import BaseModel, HttpUrl, field_validator, Field
 
 
 class Job(BaseModel):
@@ -32,10 +32,10 @@ class Job(BaseModel):
 
 
 class ScrapeRequest(BaseModel):
-    query: str                          # e.g. "senior backend engineer"
-    location: str = ""                  # e.g. "London" or "remote"
-    sources: list[str] = []             # empty = all enabled sources
-    max_per_source: int = 20
+    query: str = Field(..., max_length=256)   # e.g. "senior backend engineer"
+    location: str = Field("", max_length=128) # e.g. "London" or "remote"
+    sources: list[str] = []                   # empty = all enabled sources
+    max_per_source: int = Field(20, ge=1, le=50)
 
 
 class ScrapeResponse(BaseModel):
@@ -46,7 +46,7 @@ class ScrapeResponse(BaseModel):
 
 class ExtractRequest(BaseModel):
     """Extract job description text from a single URL."""
-    url: str
+    url: str = Field(..., max_length=2048)
 
 
 class ExtractResponse(BaseModel):

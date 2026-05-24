@@ -24,6 +24,7 @@ class HNHiringScraper(BaseScraper):
                 "tags": "story,ask_hn",
                 "hitsPerPage": 1,
             })
+            search_resp.raise_for_status()
             hits = search_resp.json().get("hits", [])
             if not hits:
                 # Fallback: grab latest hiring thread
@@ -32,6 +33,7 @@ class HNHiringScraper(BaseScraper):
                     "tags": "story,ask_hn",
                     "hitsPerPage": 1,
                 })
+                search_resp.raise_for_status()
                 hits = search_resp.json().get("hits", [])
             if not hits:
                 return []
@@ -44,6 +46,7 @@ class HNHiringScraper(BaseScraper):
                 "hitsPerPage": max_results * 2,  # fetch more, filter down
                 "query": query or "",
             })
+            comments_resp.raise_for_status()
             comments = comments_resp.json().get("hits", [])
 
             jobs: list[Job] = []

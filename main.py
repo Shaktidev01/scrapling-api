@@ -13,16 +13,21 @@ Configuration: config.yaml + environment variables (.env)
 
 from __future__ import annotations
 import asyncio
+import ipaddress
 import logging
 import os
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Security, Depends
+from fastapi import FastAPI, HTTPException, Security, Depends, Request
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from models import ScrapeRequest, ScrapeResponse, ExtractRequest, ExtractResponse, Job
 from scrapers import SCRAPER_REGISTRY
@@ -46,11 +51,42 @@ CONFIG: dict[str, Any] = {}
 API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 def verify_api_key(key: str | None = Security(API_KEY_HEADER)):
-    expected = os.environ.get("SCRAPER_API_KEY", CONFIG.get("service", {}).get("api_key", ""))
+    expected = os.environ.get("SCRAPER_API_KEY", "") or CONFIG.get("service", {}).get("api_key", "")
+    # Only skip auth when the key is truly absent — never when it is an empty string.
     if not expected:
         return  # no auth configured — dev mode
-    if key != expected:
+    if not key or key != expected:
         raise HTTPException(status_code=401, detail="Invalid API key")
+
+# ── SSRF guard ────────────────────────────────────────────────────────────────
+
+_PRIVATE_NETWORKS = [
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("169.254.0.0/16"),   # link-local / cloud metadata (AWS IMDS)
+    ipaddress.ip_network("::1/128"),           # IPv6 loopback
+    ipaddress.ip_network("fc00::/7"),          # IPv6 ULA
+    ipaddress.ip_network("fe80::/10"),         # IPv6 link-local
+]
+
+def _is_ssrf_safe(url: str) -> bool:
+    """Return True only if the URL is safe to fetch (public, non-metadata IP)."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = parsed.hostname or ""
+    try:
+        addr = ipaddress.ip_address(host)
+        return not any(addr in net for net in _PRIVATE_NETWORKS)
+    except ValueError:
+        # hostname — cannot fully block DNS rebinding here but we block numeric IPs
+        return True
+
+# ── Rate limiter ──────────────────────────────────────────────────────────────
+
+limiter = Limiter(key_func=get_remote_address)
 
 # ── Lifespan ─────────────────────────────────────────────────────────────────
 
@@ -64,12 +100,14 @@ async def lifespan(app: FastAPI):
 # ── App ───────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="Career Dude Scraper",
-    description="Multi-source job scraping sidecar for Career Dude. "
+    title="scrapling-api",
+    description="REST API wrapper around Scrapling for multi-source job scraping. "
                 "Integrates Scrapling + public APIs for unified job discovery.",
     version="1.0.0",
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
@@ -94,7 +132,7 @@ def build_scraper(source_name: str):
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
-@app.get("/health")
+@app.get("/health", dependencies=[Depends(verify_api_key)])
 async def health():
     enabled = get_enabled_sources()
     return {
@@ -105,7 +143,8 @@ async def health():
 
 
 @app.post("/jobs/scrape", response_model=ScrapeResponse, dependencies=[Depends(verify_api_key)])
-async def scrape_jobs(req: ScrapeRequest):
+@limiter.limit("10/minute")
+async def scrape_jobs(request: Request, req: ScrapeRequest):
     """
     Scrape jobs across all enabled sources (or specified subset).
 
@@ -165,14 +204,15 @@ async def scrape_jobs(req: ScrapeRequest):
 
 
 @app.post("/jobs/extract", response_model=ExtractResponse, dependencies=[Depends(verify_api_key)])
-async def extract_job(req: ExtractRequest):
+@limiter.limit("20/minute")
+async def extract_job(request: Request, req: ExtractRequest):
     """
     Extract job title + description text from any job posting URL.
     Replaces headless_chrome in the Rust backend for URL-based evaluation.
     Tries lightweight fetch first, falls back to Scrapling + Playwright.
     """
-    if not req.url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
+    if not _is_ssrf_safe(req.url):
+        raise HTTPException(status_code=400, detail="URL not allowed")
 
     extractor = JobExtractor(config={}, timeout=CONFIG.get("service", {}).get("request_timeout", 15))
     result = await extractor.extract(req.url)
